@@ -1,0 +1,677 @@
+import sqlite3
+import json
+import os
+import time
+import random
+import telebot
+from telebot import types
+import requests
+from datetime import datetime
+import traceback
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+token = "8469758401:AAEYYwGv8B2KELw66oRszFui7JbhzDMvokU"
+bot = telebot.TeleBot(token)
+
+ADMIN_ID = 8338869162
+
+def init_db():
+    conn = sqlite3.connect('freenum.db')
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        username TEXT,
+        first_name TEXT,
+        active INTEGER DEFAULT 1,
+        balance REAL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    ''')
+    
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS countries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE,
+        code TEXT,
+        price REAL DEFAULT 0
+    )
+    ''')
+    
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        country_name TEXT,
+        number TEXT,
+        status TEXT DEFAULT 'active',
+        otp_code TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users (user_id)
+    )
+    ''')
+    
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS banned_users (
+        user_id INTEGER PRIMARY KEY
+    )
+    ''')
+    
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+    )
+    ''')
+    
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS numbers (
+        country_name TEXT,
+        number TEXT,
+        used INTEGER DEFAULT 0,
+        PRIMARY KEY (country_name, number)
+    )
+    ''')
+    
+    default_settings = [
+        ('bot_locked', 'false'),
+        ('lock_message', '*⛔️ ⌯ البوت حاليا في حالة صيانة، يرجى الانتضار إلى أن ينتهي الفريق البرمجي من إجراء الصيانة والتحديثات🙂💙.*'),
+        ('bot_channel', 'https://t.me/jdhdhdhdii'),
+        ('user_join_channel', ''),
+        ('otp_received_channel', ''),
+        ('incomplete_orders_channel', ''),
+        ('activations_channel', '-1003264480944'),
+        ('publish_activations', 'true')
+    ]
+    
+    for key, value in default_settings:
+        cursor.execute('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', (key, value))
+    
+    conn.commit()
+    conn.close()
+
+init_db()
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def get_db_connection():
+    return sqlite3.connect('freenum.db')
+
+def get_user(user_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM users WHERE user_id = ?', (user_id,))
+    user = cursor.fetchone()
+    conn.close()
+    
+    if user:
+        return {
+            'user_id': user[0],
+            'username': user[1],
+            'first_name': user[2],
+            'active': bool(user[3]),
+            'balance': user[4],
+            'created_at': user[5]
+        }
+    return None
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def create_user(user_id, username, first_name):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('INSERT OR IGNORE INTO users (user_id, username, first_name) VALUES (?, ?, ?)', 
+                   (user_id, username, first_name))
+    conn.commit()
+    conn.close()
+
+def update_user_balance(user_id, amount):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('UPDATE users SET balance = balance + ? WHERE user_id = ?', (amount, user_id))
+    conn.commit()
+    conn.close()
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def is_banned(user_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT 1 FROM banned_users WHERE user_id = ?', (user_id,))
+    result = cursor.fetchone()
+    conn.close()
+    return result is not None
+
+def ban_user(user_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('INSERT OR IGNORE INTO banned_users (user_id) VALUES (?)', (user_id,))
+        conn.commit()
+        return True
+    except:
+        return False
+    finally:
+        conn.close()
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def unban_user(user_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM banned_users WHERE user_id = ?', (user_id,))
+    conn.commit()
+    deleted = cursor.rowcount > 0
+    conn.close()
+    return deleted
+
+# برمجة يوسف
+
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def get_setting(key):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT value FROM settings WHERE key = ?', (key,))
+    result = cursor.fetchone()
+    conn.close()
+    return result[0] if result else None
+
+def set_setting(key, value):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', (key, value))
+    conn.commit()
+    conn.close()
+
+# برمجة يوسف
+
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def get_countries():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM countries ORDER BY name')
+    countries = cursor.fetchall()
+    conn.close()
+    
+    return [{
+        'id': c[0],
+        'name': c[1],
+        'code': c[2],
+        'price': c[3]
+    } for c in countries]
+
+def add_country(name, code, price):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('INSERT INTO countries (name, code, price) VALUES (?, ?, ?)', (name, code, price))
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+    finally:
+        conn.close()
+
+# برمجة يوسف
+
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def delete_country(country_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('DELETE FROM countries WHERE id = ?', (country_id,))
+    conn.commit()
+    deleted = cursor.rowcount > 0
+    conn.close()
+    return deleted
+
+def get_available_numbers(country_name):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('SELECT number FROM numbers WHERE country_name = ? AND used = 0', (country_name,))
+    numbers = [row[0] for row in cursor.fetchall()]
+    conn.close()
+    return numbers
+
+# برمجة يوسف
+
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def add_number(country_name, number):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('INSERT OR IGNORE INTO numbers (country_name, number) VALUES (?, ?)', (country_name, number))
+        conn.commit()
+        return True
+    except:
+        return False
+    finally:
+        conn.close()
+
+# برمجة يوسف
+
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def mark_number_used(country_name, number):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('UPDATE numbers SET used = 1 WHERE country_name = ? AND number = ?', (country_name, number))
+    conn.commit()
+    conn.close()
+
+def get_random_number(country_name):
+    numbers = get_available_numbers(country_name)
+    if not numbers:
+        return None
+    number = random.choice(numbers)
+    mark_number_used(country_name, number)
+    return number
+
+# برمجة يوسف
+
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+
+#حقوقي شرفك لا تلعب بشرفك
+
+def create_order(user_id, country_name, number):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('''
+        INSERT INTO orders (user_id, country_name, number, status) 
+        VALUES (?, ?, ?, 'active')
+    ''', (user_id, country_name, number))
+    order_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return order_id
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def get_active_order(user_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT * FROM orders 
+        WHERE user_id = ? AND status = 'active' 
+        ORDER BY created_at DESC LIMIT 1
+    ''', (user_id,))
+    order = cursor.fetchone()
+    conn.close()
+    
+    if order:
+        return {
+            'id': order[0],
+            'user_id': order[1],
+            'country_name': order[2],
+            'number': order[3],
+            'status': order[4],
+            'otp_code': order[5],
+            'created_at': order[6]
+        }
+    return None
+
+def update_order_otp(order_id, otp_code):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute('UPDATE orders SET otp_code = ?, status = "completed" WHERE id = ?', (otp_code, order_id))
+    conn.commit()
+    conn.close()
+
+def cancel_order(order_id):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('SELECT country_name, number FROM orders WHERE id = ?', (order_id,))
+    order = cursor.fetchone()
+    
+    if order:
+        country_name, number = order
+        
+        cursor.execute('UPDATE numbers SET used = 0 WHERE country_name = ? AND number = ?', (country_name, number))
+        
+        cursor.execute('UPDATE orders SET status = "cancelled" WHERE id = ?', (order_id,))
+    
+    conn.commit()
+    conn.close()
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def change_order_number(order_id, new_number):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('SELECT country_name, number FROM orders WHERE id = ?', (order_id,))
+    order = cursor.fetchone()
+    
+    if order:
+        country_name, old_number = order
+        
+        cursor.execute('UPDATE numbers SET used = 0 WHERE country_name = ? AND number = ?', (country_name, old_number))
+        
+        mark_number_used(country_name, new_number)
+        
+        cursor.execute('''
+            UPDATE orders 
+            SET number = ?, otp_code = NULL, created_at = CURRENT_TIMESTAMP 
+            WHERE id = ?
+        ''', (new_number, order_id))
+    
+    conn.commit()
+    conn.close()
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+API_KEY = "G8vC2xZ5bN7mM4qW1eR3"
+
+def fetch_numbers_from_api(country_name):
+    countries = get_countries()
+    country_code = None
+    
+    for country in countries:
+        if country['name'] == country_name:
+            country_code = country['code']
+            break
+    
+    if not country_code:
+        return False
+    
+    try:
+        response = requests.get(f"http://hamadh.store/n/router.php?ye={API_KEY}&country={country_code}")
+        data = response.json()
+        
+        if data.get('success') and data.get('number'):
+            add_number(country_name, data['number'])
+            return True
+    except:
+        pass
+    
+    return False
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def get_otp_from_api(number):
+    try:
+        cleaned_number = str(number).replace('+', '').replace(' ', '')
+        response = requests.get(f"http://hamadh.store/y/mo.php?number={cleaned_number}")
+        data = response.json()
+        
+        if 'otp' in data:
+            return data['otp']
+    except:
+        pass
+    
+    return None
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+def send_notification(channel_type, message, reply_markup=None):
+    channel_id = get_setting(f'{channel_type}_channel')
+    if channel_id and channel_id.strip():
+        try:
+            if reply_markup:
+                bot.send_message(channel_id, message, parse_mode='Markdown', reply_markup=reply_markup)
+            else:
+                bot.send_message(channel_id, message, parse_mode='Markdown')
+            return True
+        except:
+            pass
+    return False
+
+def handle_errors(func):
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except Exception as e:
+            print(f"Error in {func.__name__}: {str(e)}")
+            print(traceback.format_exc())
+    return wrapper
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+@bot.message_handler(commands=['start'])
+@handle_errors
+def start_command(message):
+    user_id = message.from_user.id
+    
+    if get_setting('bot_locked') == 'true' and user_id != ADMIN_ID:
+        bot.send_message(message.chat.id, get_setting('lock_message'), parse_mode='Markdown')
+        return
+    
+    if is_banned(user_id) and user_id != ADMIN_ID:
+        bot.send_message(message.chat.id, "*❌ ⌯ تم حظرك من استخدام البوت.*", parse_mode='Markdown')
+        return
+    
+    create_user(user_id, message.from_user.username, message.from_user.first_name)
+    
+    username_display = f"**@{message.from_user.username}**" if message.from_user.username else "*⌯ لا يوجد*"
+    
+    if user_id == ADMIN_ID:
+        welcome_text = f"""*♻️ ⌯ اهلا بك عزيزي الادمن في لوحه التحكم اختر زر من الأزرار التاليه*
+
+*🆔 ⌯ ايدي حسابك:* `{user_id}`
+
+*⬇️ ⌯ تحكم عبر الأزرار التالية ⬇️*"""
+        
+        markup = types.InlineKeyboardMarkup()
+        markup.row(
+            types.InlineKeyboardButton("اضافه دوله", callback_data="addcountry"),
+            types.InlineKeyboardButton("حذف دوله", callback_data="delcountry")
+        )
+        markup.row(types.InlineKeyboardButton("رموز الدول", callback_data="country_codes"))
+        markup.row(
+            types.InlineKeyboardButton("حظر مستخدم", callback_data="banuser"),
+            types.InlineKeyboardButton("فك حظر مستخدم", callback_data="unbanuser")
+        )
+        markup.row(types.InlineKeyboardButton("ادارة قنوات الاشعارات", callback_data="notification_channels"))
+        markup.row(types.InlineKeyboardButton("☎️ ⌯ شراء ارقام", callback_data="buy_number"))
+        markup.row(
+            types.InlineKeyboardButton("📮 ⌯ الدعم المباشر", url="https://t.me/Engku8"),
+            types.InlineKeyboardButton("🚦 ⌯ قناة البوت", url="https://t.me/jdhdhdhdii")
+        )
+    else:
+        welcome_text = f"""*🤖 ⌯ اهلا بك عزيزي المستخدم في بوت الارقام المجانية 👋*
+
+*🆔 ⌯ ايدي حسابك:* `{user_id}`
+
+*⬇️ ⌯ تحكم عبر الأزرار التالية ⬇️*"""
+        
+        markup = types.InlineKeyboardMarkup()
+        markup.row(types.InlineKeyboardButton("☎️ ⌯ شراء ارقام", callback_data="buy_number"))
+        markup.row(
+            types.InlineKeyboardButton("📮 ⌯ الدعم المباشر", url="https://t.me/Engku8"),
+            types.InlineKeyboardButton("🚦 ⌯ قناة البوت", url="https://t.me/jdhdhdhdii")
+        )
+    
+    bot.send_message(
+        message.chat.id,
+        welcome_text,
+        parse_mode='Markdown',
+        disable_web_page_preview=True,
+        reply_markup=markup
+    )
+    
+    user_info = get_user(user_id)
+    if user_info and user_id != ADMIN_ID:
+        notification_text = f"""*👤 ⌯ دخول مستخدم جديد*
+
+*👤 ⌯ الاسم:* {message.from_user.first_name}
+*📛 ⌯ اليوزر:* {username_display}
+*🆔 ⌯ الايدي:* `{user_id}`
+*⏰ ⌯ الوقت:* {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"""
+        
+        send_notification('user_join', notification_text)
+
+# برمجة يوسف
+# يوزري @Engku8
+# قناة الملفات @jdhdhdhdii
+#حقوقي شرفك لا تلعب بشرفك
+
+@bot.callback_query_handler(func=lambda call: True)
+@handle_errors
+def callback_handler(call):
+    user_id = call.from_user.id
+    chat_id = call.message.chat.id
+    message_id = call.message.message_id
+    
+    if is_banned(user_id) and user_id != ADMIN_ID:
+        bot.answer_callback_query(call.id, "❌ تم حظرك من استخدام البوت", show_alert=True)
+        return
+    
+    if call.data == "back_to_menu":
+        if user_id == ADMIN_ID:
+            text = f"""*♻️ ⌯ اهلا بك عزيزي الادمن في لوحه التحكم اختر زر من الأزرار التاليه*
+
+*🆔 ⌯ ايدي حسابك:* `{user_id}`
+
+*⬇️ ⌯ تحكم عبر الأزرار التالية ⬇️*"""
+            
+            markup = types.InlineKeyboardMarkup()
+            markup.row(
+                types.InlineKeyboardButton("اضافه دوله", callback_data="addcountry"),
+                types.InlineKeyboardButton("حذف دوله", callback_data="delcountry")
+            )
+            markup.row(types.InlineKeyboardButton("رموز الدول", callback_data="country_codes"))
+            markup.row(
+                types.InlineKeyboardButton("حظر مستخدم", callback_data="banuser"),
+                types.InlineKeyboardButton("فك حظر مستخدم", callback_data="unbanuser")
+            )
+            markup.row(types.InlineKeyboardButton("ادارة قنوات الاشعارات", callback_data="notification_channels"))
+            markup.row(types.InlineKeyboardButton("☎️ ⌯ شراء ارقام", callback_data="buy_number"))
+            markup.row(
+                types.InlineKeyboardButton("📮 ⌯ الدعم المباشر", url="https://t.me/Engku8"),
+                types.InlineKeyboardButton("🚦 ⌯ قناة البوت", url="https://t.me/jdhdhdhdii")
+            )
+        else:
+            text = f"""*🤖 ⌯ اهلا بك عزيزي المستخدم في بوت الارقام المجانية 👋*
+
+*🆔 ⌯ ايدي حسابك:* `{user_id}`
+
+*⬇️ ⌯ تحكم عبر الأزرار التالية ⬇️*"""
+            
+            markup = types.InlineKeyboardMarkup()
+            markup.row(types.InlineKeyboardButton("☎️ ⌯ شراء ارقام", callback_data="buy_number"))
+            markup.row(
+                types.InlineKeyboardButton("📮 ⌯ الدعم المباشر", url="https://t.me/Engku8"),
+                types.InlineKeyboardButton("🚦 ⌯ قناة البوت", url="https://t.me/jdhdhdhdii")
+            )
+        
+        bot.edit_message_text(
+            text,
+            chat_id,
+            message_id,
+            parse_mode='Markdown',
+            disable_web_page_preview=True,
+            reply_markup=markup
+        )
+    
+    elif call.data == "country_codes" and user_id == ADMIN_ID:
+        countries = get_countries()
+        
+        if not countries:
+            bot.edit_message_text(
+                "*❌ ⌯ لا توجد دول مضافة حالياً.*",
+                chat_id,
+                message_id,
+                parse_mode='Markdown',
+                reply_markup=types.InlineKeyboardMarkup().add(
+                    types.InlineKeyboardButton("🔙 ⌯ رجوع", callback_data="adminback")
+                )
+            )
+            return
+        
+        text = "*⌯ كل دولة لها رمز مثال*\n\n"
+        for country in countries:
+            text += f"*⌯ {country['name']} [ {country['code']} ]*\n"
+        
+        text += "\n*⌯ يمكنك استخدام هذه الرموز في إضافة الأرقام من الـ API*"
+        
+        bot.edit_message_text(
+            text,
+            chat_id,
+            message_id,
+            parse_mode='Markdown',
+            reply_markup=types.InlineKeyboardMarkup().add(
+                types.InlineKeyboardButton("🔙 ⌯ رجوع", callback_data="adminback")
+            )
+        )
+    
+    elif call.data == "buy_number":
+        countries = get_countries()
+        
+        if not countries:
+            bot.edit_message_text(
+                "*❌ ⌯ لا توجد دول متاحة حالياً.*\n*⌯ يرجى المحاولة لاحقاً.*",
+                chat_id,
+                message_id,
+                parse_mode='Markdown',
+                reply_markup=types.InlineKeyboardMarkup().add(
+                    types.InlineKeyboardButton("🔙 ⌯ رجوع", callback_data="back_to_menu")
+                )
+            )
+            return
+        
+        markup = types.InlineKeyboardMarkup()
+        markup.row(
+            types.InlineKeyboardButton("السعر 💰", callback_data="price_header"),
+            types.InlineKeyboardButton("الدولة ☑️", callback_data="country_header")
+        )
+        
+        for country in countries:
+            available_numbers = len(get_available_numbers(country['name']))
+            price_text = f"{country['price']} نقطة💸" if country['price'] > 0 else "0 نقطة💸"
+            
+            markup.row(
+                types.InlineKeyboardButton(price_text, callback_data=f"buy_{country['name']}"),
+                types.InlineKeyboardButton(country['name'], callback_data=f"buy_{country['name']}")
+            )
+        
+        markup.row(types.InlineKeyboardBu
